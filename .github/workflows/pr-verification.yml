@@ -1,0 +1,157 @@
+name: Lattice PR 3 and 4 verification
+on:
+  push:
+    branches: [verify/lattice-3-4-20261213]
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 3
+            branch: fix/campaign-negative-headlines
+            sha: '4d188f5907b50de1a089047d6ce4674e9ae783878cf050f31c7e13ce7ea95ccb'
+          - pr: 4
+            branch: fix/make-test-exit
+            sha: '21534118c63a6b428e49f25e552f6c08e6df86dcc704c19d8c0a5f51d912d723'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/${{ matrix.branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact pull request commit
+        run: test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: make build
+      - name: Check that make propagates failures and appends its log
+        if: matrix.pr == 4
+        run: |
+          lab=$(mktemp -d)
+          cp Makefile "$lab/"
+          cd "$lab"
+          go mod init example.com/test-exit
+          mkdir -p "$lab/my home"
+          cat > probe_test.go <<'GO'
+          package probe
+          import ("os"; "testing")
+          func TestExit(t *testing.T) {
+              if os.Getenv("PROBE") == "fail" { t.Fatal("controlled failure") }
+          }
+          GO
+          run_test() { make -s "HOME=$lab/my home" test; }
+          run_test
+          cp "my home/.lattice/logs/test.log" passed.log
+          if PROBE=fail run_test > failed.log 2>&1; then
+            echo "unexpected success from make test"
+            exit 1
+          fi
+          grep -q 'controlled failure' failed.log
+          grep -q 'controlled failure' "my home/.lattice/logs/test.log"
+          grep -q '^ok' "my home/.lattice/logs/test.log"
+          run_test
+      - run: go vet ./...
+      # The example extension, so every extension seam still compiles.
+      - run: go vet -tags extexample ./...
+
+  # golangci-lint v2 (.golangci.yml) on the lines a pull request adds or edits.
+  lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 3
+            branch: fix/campaign-negative-headlines
+            sha: '4d188f5907b50de1a089047d6ce4674e9ae783878cf050f31c7e13ce7ea95ccb'
+          - pr: 4
+            branch: fix/make-test-exit
+            sha: '21534118c63a6b428e49f25e552f6c08e6df86dcc704c19d8c0a5f51d912d723'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/${{ matrix.branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact pull request commit
+        run: test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          args: --new-from-merge-base=6269e151068e3168faa882d9924366dbeed3455bb1a0a307f87e177c7dc78fcd
+
+  # The tests start tmux servers on their own sockets, so the runner needs tmux.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 3
+            branch: fix/campaign-negative-headlines
+            sha: '4d188f5907b50de1a089047d6ce4674e9ae783878cf050f31c7e13ce7ea95ccb'
+          - pr: 4
+            branch: fix/make-test-exit
+            sha: '21534118c63a6b428e49f25e552f6c08e6df86dcc704c19d8c0a5f51d912d723'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/${{ matrix.branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact pull request commit
+        run: test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install tmux
+        run: sudo apt-get update && sudo apt-get install -y tmux
+      - run: go test -race ./...
+
+  # The docs site and home page: a page that fails to build fails here.
+  docs:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 3
+            branch: fix/campaign-negative-headlines
+            sha: '4d188f5907b50de1a089047d6ce4674e9ae783878cf050f31c7e13ce7ea95ccb'
+          - pr: 4
+            branch: fix/make-test-exit
+            sha: '21534118c63a6b428e49f25e552f6c08e6df86dcc704c19d8c0a5f51d912d723'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: docs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/${{ matrix.branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact pull request commit
+        run: test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - run: npm ci
+      - run: npm run build
